@@ -140,6 +140,9 @@
     <ClCompile Include="..\src\tileset-window.cpp" />
     <ClCompile Include="..\src\tileset.cpp" />
     <ClCompile Include="..\src\utils.cpp" />
+    <ClCompile Include="..\src\sub-map.cpp" />
+    <ClCompile Include="..\src\world-map.cpp" />
+    <ClCompile Include="..\src\world-canvas.cpp" />
     <ClCompile Include="..\src\widgets.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -174,6 +177,9 @@
     <ClInclude Include="..\src\tileset.h" />
     <ClInclude Include="..\src\utils.h" />
     <ClInclude Include="..\src\version.h" />
+    <ClInclude Include="..\src\sub-map.h" />
+    <ClInclude Include="..\src\world-map.h" />
+    <ClInclude Include="..\src\world-canvas.h" />
     <ClInclude Include="..\src\widgets.h" />
   </ItemGroup>
   <ItemGroup>
