@@ -46,6 +46,9 @@ public:
 	bool write_attributes(const char *f);
 	inline Result read_collisions(const char *f) { return _bin_collisions ? read_bin_collisions(f) : read_asm_collisions(f); }
 	inline bool write_collisions(const char *f) { return _bin_collisions ? write_bin_collisions(f) : write_asm_collisions(f); }
+	// Load all metatile data from a project directory (no UI dependencies).
+	// Returns empty string on success, or error description on failure.
+	std::string load_from_project(const char *directory, const char *tileset_name, const char *roof_name, Palettes pal);
 	static const char *error_message(Result result);
 private:
 	Result read_asm_collisions(const char *f);

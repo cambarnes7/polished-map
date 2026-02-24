@@ -325,6 +325,56 @@ bool Metatileset::write_bin_collisions(const char *f) {
 	return true;
 }
 
+std::string Metatileset::load_from_project(const char *directory, const char *tileset_name, const char *roof_name, Palettes pal) {
+	char buffer[FL_PATH_MAX] = {};
+
+	Tileset &ts = _tileset;
+	ts.name(tileset_name);
+	ts.roof_name(roof_name);
+
+	// Read tileset graphics
+	Config::tileset_path(buffer, directory, tileset_name);
+	char b_buffer[FL_PATH_MAX] = {}, a_buffer[FL_PATH_MAX] = {};
+	bool has_before = Config::tileset_before_path(b_buffer, directory, tileset_name);
+	bool has_after = Config::tileset_after_path(a_buffer, directory, tileset_name);
+	Tileset::Result rt = ts.read_graphics(buffer, has_before ? b_buffer : NULL, has_after ? a_buffer : NULL, pal);
+	if (rt != Tileset::Result::GFX_OK) {
+		Config::tileset_path(buffer, "", tileset_name);
+		return std::string("Error reading ") + buffer + "!\n\n" + Tileset::error_message(rt);
+	}
+
+	// Read metatiles
+	Config::metatileset_path(buffer, directory, tileset_name);
+	Result rm = read_metatiles(buffer);
+	if (rm != Result::META_OK && rm != Result::META_TOO_SHORT && rm != Result::META_TOO_LONG) {
+		clear();
+		Config::metatileset_path(buffer, "", tileset_name);
+		return std::string("Error reading ") + buffer + "!\n\n" + error_message(rm);
+	}
+
+	// Read attributes (per-tile flip flags, bank, palette)
+	Config::attributes_path(buffer, directory, tileset_name);
+	rm = read_attributes(buffer);
+	if (rm != Result::META_OK && rm != Result::META_TOO_SHORT && rm != Result::META_TOO_LONG) {
+		clear();
+		Config::attributes_path(buffer, "", tileset_name);
+		return std::string("Error reading ") + buffer + "!\n\n" + error_message(rm);
+	}
+
+	// Read collisions (non-fatal if missing)
+	bool bin_coll = Config::collisions_path(buffer, directory, tileset_name);
+	_bin_collisions = bin_coll;
+	read_collisions(buffer);
+
+	// Read roof graphics if applicable
+	if (ts.has_roof()) {
+		Config::roof_path(buffer, directory, roof_name);
+		ts.read_roof_graphics(buffer);
+	}
+
+	return ""; // success
+}
+
 const char *Metatileset::error_message(Result result) {
 	switch (result) {
 	case Result::META_OK:
