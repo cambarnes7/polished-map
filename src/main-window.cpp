@@ -852,7 +852,13 @@ int Main_Window::handle(int event) {
 		return 1;
 	case FL_SHORTCUT:
 		key = Fl::event_key();
-		//if (key & FL_KP == FL_KP) { key -= FL_KP; } // normalize numpad keys into digits
+		// In world mode, handle zoom shortcuts
+		if (_mode == Mode::WORLD && Fl::event_ctrl()) {
+			if (key == '-' || key == '_') {
+				_world_canvas->zoom_level(_world_canvas->zoom_level() - 1);
+				return 1;
+			}
+		}
 		if (handle_hotkey(key)) { return 1; }
 		[[fallthrough]];
 	default:
@@ -2848,6 +2854,7 @@ void Main_Window::enter_world_mode(void) {
 	// Show world canvas in the same area as the map scroll
 	_world_canvas->resize(_map_scroll->x(), _map_scroll->y(), _map_scroll->w(), _map_scroll->h());
 	_world_canvas->show();
+	_world_canvas->take_focus();
 	_world_canvas->ensure_visible();
 
 	_mode = Mode::WORLD;
@@ -2994,22 +3001,113 @@ void Main_Window::close_world_cb(Fl_Widget *, Main_Window *mw) {
 	mw->leave_world_mode();
 }
 
-void Main_Window::add_map_to_world_cb(Fl_Widget *, Main_Window *mw) {
-	// If not in world mode, create an empty world first
-	if (mw->_mode != Mode::WORLD) {
-		// Ask for project directory
-		mw->_world_dir_chooser->title("Select Project Directory");
-		int result = mw->_world_dir_chooser->show();
-		if (result != 0) return;
-		const char *dir = mw->_world_dir_chooser->filename();
-		mw->_world_map.clear();
-		mw->_world_map.directory(dir);
-		mw->enter_world_mode();
+bool Main_Window::add_sub_map_from_path(const char *blk_path) {
+	// Derive project directory from blk path if needed
+	if (_world_map.directory().empty()) {
+		char project_dir[FL_PATH_MAX] = {};
+		if (Config::project_path_from_blk_path(blk_path, project_dir)) {
+			_world_map.directory(project_dir);
+		} else {
+			_error_dialog->message("Could not find project directory!\n\n"
+				"Make sure the file is inside a project with main.asm or layout.link.");
+			_error_dialog->show(this);
+			return false;
+		}
 	}
 
-	// Choose a .blk file
+	// Use Map_Options_Dialog to detect tileset and get map size
+	const char *dir_cstr = _world_map.directory().c_str();
+	Map_Attributes attrs;
+	if (!_map_options_dialog->limit_blk_options(blk_path, dir_cstr, attrs)) {
+		std::string msg = "Cannot detect map options!\n\nMake sure the project directory is correct.";
+		_error_dialog->message(msg);
+		_error_dialog->show(this);
+		return false;
+	}
+	_map_options_dialog->show(this);
+	if (_map_options_dialog->canceled()) { return false; }
+
+	uint8_t w = _map_options_dialog->map_width();
+	uint8_t h = _map_options_dialog->map_height();
+	if (!w || !h) {
+		_error_dialog->message("Dimensions must be nonzero!");
+		_error_dialog->show(this);
+		return false;
+	}
+	const char *tileset = _map_options_dialog->tileset();
+	const char *roof = _map_options_dialog->roof();
+
+	// Make blk path relative to project directory
+	std::string rel_blk = blk_path;
+	const std::string &dir = _world_map.directory();
+	if (!dir.empty() && rel_blk.substr(0, dir.size()) == dir) {
+		rel_blk = rel_blk.substr(dir.size());
+	}
+
+	Sub_Map *sm = new Sub_Map();
+	// Find first non-overlapping position (place to the right of existing maps)
+	int32_t px = 0, py = 0;
+	for (size_t i = 0; i < _world_map.num_maps(); i++) {
+		const Sub_Map *existing = _world_map.const_sub_map(i);
+		if (existing->right() > px) {
+			px = existing->right();
+		}
+	}
+	sm->position(px, py);
+
+	std::string err = sm->load(rel_blk.c_str(), dir.c_str(), tileset, roof, w, h, palettes());
+	if (!err.empty()) {
+		delete sm;
+		_error_dialog->message(err);
+		_error_dialog->show(this);
+		return false;
+	}
+
+	World_Map::Result wr = _world_map.add_sub_map(sm);
+	if (wr != World_Map::Result::WORLD_OK) {
+		delete sm;
+		_error_dialog->message("Cannot add map: overlaps with existing map!");
+		_error_dialog->show(this);
+		return false;
+	}
+
+	return true;
+}
+
+void Main_Window::add_map_to_world_cb(Fl_Widget *, Main_Window *mw) {
+	// If not in world mode, create the world using the currently-open map's project directory
+	if (mw->_mode != Mode::WORLD) {
+		mw->_world_map.clear();
+
+		if (!mw->_directory.empty()) {
+			// Use the already-open map's project directory
+			mw->_world_map.directory(mw->_directory);
+		} else {
+			// No map open: ask for a project directory
+			mw->_world_dir_chooser->title("Select Project Directory");
+			int result = mw->_world_dir_chooser->show();
+			if (result != 0) return;
+			const char *dir = mw->_world_dir_chooser->filename();
+			mw->_world_map.directory(dir);
+		}
+
+		mw->enter_world_mode();
+
+		// If a single map is already open, add it as the first sub-map automatically
+		if (!mw->_blk_file.empty()) {
+			if (!mw->add_sub_map_from_path(mw->_blk_file.c_str())) {
+				mw->leave_world_mode();
+				return;
+			}
+			mw->_world_canvas->ensure_visible();
+			mw->update_world_status();
+			mw->_world_canvas->redraw();
+		}
+	}
+
+	// Choose a .blk/.ablk file to add
 	mw->_world_blk_chooser->title("Add Map to World");
-	mw->_world_blk_chooser->filter("Block Files\t*.{blk,ablk}\n");
+	mw->_world_blk_chooser->filter("Block Files\t*.{ablk,blk}\n");
 	if (!mw->_world_map.directory().empty()) {
 		mw->_world_blk_chooser->directory(mw->_world_map.directory().c_str());
 	}
@@ -3018,69 +3116,7 @@ void Main_Window::add_map_to_world_cb(Fl_Widget *, Main_Window *mw) {
 
 	const char *blk_path = mw->_world_blk_chooser->filename();
 
-	// Derive project directory from blk path if needed
-	char project_dir[FL_PATH_MAX] = {};
-	if (mw->_world_map.directory().empty()) {
-		if (Config::project_path_from_blk_path(blk_path, project_dir)) {
-			mw->_world_map.directory(project_dir);
-		}
-	}
-
-	// Use Map_Options_Dialog to detect tileset and get map size
-	const char *dir_cstr = mw->_world_map.directory().c_str();
-	Map_Attributes attrs;
-	if (!mw->_map_options_dialog->limit_blk_options(blk_path, dir_cstr, attrs)) {
-		std::string msg = "Cannot detect map options!\n\nMake sure the project directory is correct.";
-		mw->_error_dialog->message(msg);
-		mw->_error_dialog->show(mw);
-		return;
-	}
-	mw->_map_options_dialog->show(mw);
-	if (mw->_map_options_dialog->canceled()) { return; }
-
-	uint8_t w = mw->_map_options_dialog->map_width();
-	uint8_t h = mw->_map_options_dialog->map_height();
-	if (!w || !h) {
-		std::string msg = "Dimensions must be nonzero!";
-		mw->_error_dialog->message(msg);
-		mw->_error_dialog->show(mw);
-		return;
-	}
-	const char *tileset = mw->_map_options_dialog->tileset();
-	const char *roof = mw->_map_options_dialog->roof();
-
-	// Make blk path relative to project directory
-	std::string rel_blk = blk_path;
-	const std::string &dir = mw->_world_map.directory();
-	if (!dir.empty() && rel_blk.substr(0, dir.size()) == dir) {
-		rel_blk = rel_blk.substr(dir.size());
-	}
-
-	Sub_Map *sm = new Sub_Map();
-	// Find first non-overlapping position
-	int32_t px = 0, py = 0;
-	for (size_t i = 0; i < mw->_world_map.num_maps(); i++) {
-		const Sub_Map *existing = mw->_world_map.const_sub_map(i);
-		if (existing->right() > px) {
-			px = existing->right();
-		}
-	}
-	sm->position(px, py);
-
-	std::string err = sm->load(rel_blk.c_str(), dir.c_str(), tileset, roof, w, h, mw->palettes());
-	if (!err.empty()) {
-		delete sm;
-		mw->_error_dialog->message(err);
-		mw->_error_dialog->show(mw);
-		return;
-	}
-
-	World_Map::Result wr = mw->_world_map.add_sub_map(sm);
-	if (wr != World_Map::Result::WORLD_OK) {
-		delete sm;
-		std::string msg = "Cannot add map: overlaps with existing map!";
-		mw->_error_dialog->message(msg);
-		mw->_error_dialog->show(mw);
+	if (!mw->add_sub_map_from_path(blk_path)) {
 		return;
 	}
 
@@ -3258,6 +3294,11 @@ void Main_Window::rulers_cb(Fl_Menu_ *m, Main_Window *mw) {
 }
 
 void Main_Window::zoom_cb(Fl_Menu_ *m, Main_Window *mw) {
+	if (mw->_mode == Mode::WORLD) {
+		// In world mode, Ctrl+= zooms the world canvas in
+		mw->_world_canvas->zoom_level(mw->_world_canvas->zoom_level() + 1);
+		return;
+	}
 	SYNC_TB_WITH_M(mw->_zoom_tb, m);
 	mw->update_zoom();
 	mw->redraw();

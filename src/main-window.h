@@ -220,6 +220,7 @@ private:
 	void enter_world_mode(void);
 	void leave_world_mode(void);
 	void update_world_status(void);
+	bool add_sub_map_from_path(const char *blk_path);
 	// Drag-and-drop
 	static void drag_and_drop_cb(DnD_Receiver *dndr, Main_Window *mw);
 	// File menu
