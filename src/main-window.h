@@ -28,12 +28,15 @@
 #include "roof-window.h"
 #include "palette-window.h"
 #include "directory-chooser.h"
+#include "world-map.h"
+
+class World_Canvas;
 
 #define METATILES_PER_ROW 4
 
 #define NUM_RECENT 10
 
-enum class Mode { BLOCKS, EVENTS };
+enum class Mode { BLOCKS, EVENTS, WORLD };
 
 class Main_Window : public Fl_Overlay_Window {
 private:
@@ -95,6 +98,12 @@ private:
 	Tileset_Window *_tileset_window;
 	Roof_Window *_roof_window;
 	Palette_Window *_palette_window;
+	// World Editor
+	World_Canvas *_world_canvas;
+	World_Map _world_map;
+	Fl_Menu_Item *_open_world_mi = NULL, *_save_world_mi = NULL, *_close_world_mi = NULL, *_add_map_to_world_mi = NULL;
+	Fl_Native_File_Chooser *_pwm_open_chooser, *_pwm_save_chooser, *_world_blk_chooser;
+	Directory_Chooser *_world_dir_chooser;
 	// Data
 	std::string _directory, _blk_file, _asm_file;
 	std::string _recent[NUM_RECENT];
@@ -207,6 +216,10 @@ private:
 	void update_labels(void);
 	void update_palettes(void);
 	void select_metatile(Metatile_Button *mb);
+	// World editor
+	void enter_world_mode(void);
+	void leave_world_mode(void);
+	void update_world_status(void);
 	// Drag-and-drop
 	static void drag_and_drop_cb(DnD_Receiver *dndr, Main_Window *mw);
 	// File menu
@@ -223,6 +236,11 @@ private:
 	static void save_roof_cb(Fl_Widget *w, Main_Window *mw);
 	static void print_cb(Fl_Widget *w, Main_Window *mw);
 	static void exit_cb(Fl_Widget *w, Main_Window *mw);
+	// World menu
+	static void open_world_cb(Fl_Widget *w, Main_Window *mw);
+	static void save_world_cb(Fl_Widget *w, Main_Window *mw);
+	static void close_world_cb(Fl_Widget *w, Main_Window *mw);
+	static void add_map_to_world_cb(Fl_Widget *w, Main_Window *mw);
 	// Data menu
 	static void load_event_script_cb(Fl_Widget *w, Main_Window *mw);
 	static void view_event_script_cb(Fl_Widget *w, Main_Window *mw);

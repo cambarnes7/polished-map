@@ -25,6 +25,7 @@
 #include "preferences.h"
 #include "config.h"
 #include "main-window.h"
+#include "world-canvas.h"
 #include "image.h"
 #include "colors.h"
 #include "icons.h"
@@ -187,6 +188,11 @@ Main_Window::Main_Window(int x, int y, int w, int h, const char *) : Fl_Overlay_
 	_map_group->end();
 	begin();
 
+	// World Canvas (hidden initially, shown in world mode)
+	_world_canvas = new World_Canvas(wx, wy, ww, wh, this);
+	_world_canvas->world_map(&_world_map);
+	_world_canvas->hide();
+
 	// Dialogs
 	_new_dir_chooser = new Directory_Chooser(Fl_Native_File_Chooser::BROWSE_DIRECTORY);
 	_blk_open_chooser = new Fl_Native_File_Chooser(Fl_Native_File_Chooser::BROWSE_FILE);
@@ -214,6 +220,11 @@ Main_Window::Main_Window(int x, int y, int w, int h, const char *) : Fl_Overlay_
 	_tileset_window = new Tileset_Window(48, 48);
 	_roof_window = new Roof_Window(48, 48);
 	_palette_window = new Palette_Window(48, 48);
+	// World editor dialogs
+	_pwm_open_chooser = new Fl_Native_File_Chooser(Fl_Native_File_Chooser::BROWSE_FILE);
+	_pwm_save_chooser = new Fl_Native_File_Chooser(Fl_Native_File_Chooser::BROWSE_SAVE_FILE);
+	_world_blk_chooser = new Fl_Native_File_Chooser(Fl_Native_File_Chooser::BROWSE_FILE);
+	_world_dir_chooser = new Directory_Chooser(Fl_Native_File_Chooser::BROWSE_DIRECTORY);
 
 	// Drag-and-drop receiver
 	_dnd_receiver = new DnD_Receiver(0, 0, 0, 0);
@@ -290,6 +301,10 @@ Main_Window::Main_Window(int x, int y, int w, int h, const char *) : Fl_Overlay_
 		OS_MENU_ITEM("Save &Tileset", 0, (Fl_Callback *)save_tileset_cb, this, 0),
 		OS_MENU_ITEM("Save &Roof", 0, (Fl_Callback *)save_roof_cb, this, FL_MENU_DIVIDER),
 		OS_MENU_ITEM("&Print...", FL_COMMAND + 'p', (Fl_Callback *)print_cb, this, FL_MENU_DIVIDER),
+		OS_MENU_ITEM("Open &World...", FL_COMMAND + FL_SHIFT + 'o', (Fl_Callback *)open_world_cb, this, 0),
+		OS_MENU_ITEM("Save Wo&rld", FL_COMMAND + FL_SHIFT + 's', (Fl_Callback *)save_world_cb, this, 0),
+		OS_MENU_ITEM("Close Worl&d", FL_COMMAND + FL_SHIFT + 'w', (Fl_Callback *)close_world_cb, this, 0),
+		OS_MENU_ITEM("Add Map to W&orld...", FL_COMMAND + FL_SHIFT + 'a', (Fl_Callback *)add_map_to_world_cb, this, FL_MENU_DIVIDER),
 		OS_MENU_ITEM("E&xit", FL_ALT + FL_F + 4, (Fl_Callback *)exit_cb, this, 0),
 		{},
 		OS_SUBMENU("&Data"),
@@ -486,6 +501,10 @@ Main_Window::Main_Window(int x, int y, int w, int h, const char *) : Fl_Overlay_
 	_save_tileset_mi = PM_FIND_MENU_ITEM_CB(save_tileset_cb);
 	_save_roof_mi = PM_FIND_MENU_ITEM_CB(save_roof_cb);
 	_save_event_script_mi = PM_FIND_MENU_ITEM_CB(save_event_script_cb);
+	_open_world_mi = PM_FIND_MENU_ITEM_CB(open_world_cb);
+	_save_world_mi = PM_FIND_MENU_ITEM_CB(save_world_cb);
+	_close_world_mi = PM_FIND_MENU_ITEM_CB(close_world_cb);
+	_add_map_to_world_mi = PM_FIND_MENU_ITEM_CB(add_map_to_world_cb);
 	_print_mi = PM_FIND_MENU_ITEM_CB(print_cb);
 	_undo_mi = PM_FIND_MENU_ITEM_CB(undo_cb);
 	_redo_mi = PM_FIND_MENU_ITEM_CB(redo_cb);
@@ -743,6 +762,11 @@ Main_Window::~Main_Window() {
 	delete _tileset_window;
 	delete _roof_window;
 	delete _palette_window;
+	delete _world_canvas;
+	delete _pwm_open_chooser;
+	delete _pwm_save_chooser;
+	delete _world_blk_chooser;
+	delete _world_dir_chooser;
 }
 
 void Main_Window::show() {
@@ -2238,6 +2262,8 @@ void Main_Window::update_layout() {
 	_ver_ruler->resize(_sidebar->w(), _sidebar->y() + oy, rs, _sidebar->h() - oy);
 	_corner_ruler->resize(_sidebar->w(), _sidebar->y(), rs, rs);
 	_map_scroll->resize(ox, _sidebar->y() + oy, w() - ox, _sidebar->h() - oy);
+	// Keep world canvas in sync with map scroll area
+	_world_canvas->resize(_map_scroll->x(), _map_scroll->y(), _map_scroll->w(), _map_scroll->h());
 	int gw = ((int)_map.width() + EVENT_MARGIN) * ms, gh = ((int)_map.height() + EVENT_MARGIN) * ms;
 	_map_group->resize(ox - _map_scroll->xposition(), _sidebar->y() + oy - _map_scroll->yposition(), gw, gh);
 	_sidebar->contents(ms * METATILES_PER_ROW, ms * (((int)n + METATILES_PER_ROW - 1) / METATILES_PER_ROW));
@@ -2806,6 +2832,261 @@ void Main_Window::exit_cb(Fl_Widget *, Main_Window *mw) {
 	Preferences::close();
 
 	exit(EXIT_SUCCESS);
+}
+
+// World Editor methods
+
+void Main_Window::enter_world_mode(void) {
+	if (_mode == Mode::WORLD) return;
+
+	// Hide single-map widgets
+	_map_scroll->hide();
+	_hor_ruler->hide();
+	_ver_ruler->hide();
+	_corner_ruler->hide();
+
+	// Show world canvas in the same area as the map scroll
+	_world_canvas->resize(_map_scroll->x(), _map_scroll->y(), _map_scroll->w(), _map_scroll->h());
+	_world_canvas->show();
+	_world_canvas->ensure_visible();
+
+	_mode = Mode::WORLD;
+
+	// Update window title
+	std::string title = PROGRAM_NAME;
+	title += " - World Editor";
+	if (!_world_map.world_file().empty()) {
+		title += " [";
+		title += fl_filename_name(_world_map.world_file().c_str());
+		title += "]";
+	}
+	copy_label(title.c_str());
+
+	update_world_status();
+	redraw();
+}
+
+void Main_Window::leave_world_mode(void) {
+	if (_mode != Mode::WORLD) return;
+
+	// Hide world canvas
+	_world_canvas->hide();
+
+	// Show single-map widgets
+	_map_scroll->show();
+	if (rulers()) {
+		_hor_ruler->show();
+		_ver_ruler->show();
+		_corner_ruler->show();
+	}
+
+	_mode = Mode::BLOCKS;
+	update_active_controls();
+
+	// Restore title
+	if (_blk_file.empty()) {
+		label(PROGRAM_NAME);
+	} else {
+		const char *basename = fl_filename_name(_blk_file.c_str());
+		std::string title = PROGRAM_NAME;
+		title += " - ";
+		title += basename;
+		copy_label(title.c_str());
+	}
+	redraw();
+}
+
+void Main_Window::update_world_status(void) {
+	if (_mode != Mode::WORLD) return;
+
+	char buf[256];
+	snprintf(buf, sizeof(buf), "World: %zu maps", _world_map.num_maps());
+	_metatile_count->copy_label(buf);
+
+	Sub_Map *sel = _world_canvas->selected_map();
+	if (sel) {
+		snprintf(buf, sizeof(buf), "Selected: %s (%s)", sel->map_name().c_str(), sel->tileset_name().c_str());
+		_map_dimensions->copy_label(buf);
+		snprintf(buf, sizeof(buf), "Pos: (%d, %d)", (int)sel->world_x(), (int)sel->world_y());
+		_hover_id->copy_label(buf);
+		snprintf(buf, sizeof(buf), "Size: %ux%u", (unsigned)sel->width(), (unsigned)sel->height());
+		_hover_xy->copy_label(buf);
+	} else {
+		_map_dimensions->copy_label("");
+		_hover_id->copy_label("");
+		_hover_xy->copy_label("");
+	}
+	_hover_event->copy_label("");
+}
+
+// World Editor callbacks
+
+void Main_Window::open_world_cb(Fl_Widget *, Main_Window *mw) {
+	if (mw->_mode == Mode::WORLD && mw->_world_map.modified()) {
+		std::string msg = "The world layout has unsaved changes!\n\nOpen a different world anyway?";
+		mw->_unsaved_dialog->message(msg);
+		mw->_unsaved_dialog->show(mw);
+		if (mw->_unsaved_dialog->canceled()) { return; }
+	}
+
+	mw->_pwm_open_chooser->title("Open World Layout");
+	mw->_pwm_open_chooser->filter("World Files\t*.pwm\n");
+	int result = mw->_pwm_open_chooser->show();
+	if (result != 0) return;
+
+	const char *filename = mw->_pwm_open_chooser->filename();
+	mw->_world_map.clear();
+	World_Map::Result wr = mw->_world_map.read_world(filename, mw->palettes());
+	if (wr != World_Map::Result::WORLD_OK) {
+		std::string msg = "Error opening world layout!\n\nCould not load: ";
+		msg += filename;
+		mw->_error_dialog->message(msg);
+		mw->_error_dialog->show(mw);
+		return;
+	}
+
+	mw->enter_world_mode();
+}
+
+void Main_Window::save_world_cb(Fl_Widget *, Main_Window *mw) {
+	if (mw->_mode != Mode::WORLD) return;
+
+	if (mw->_world_map.world_file().empty()) {
+		// Save As
+		mw->_pwm_save_chooser->title("Save World Layout");
+		mw->_pwm_save_chooser->filter("World Files\t*.pwm\n");
+		int result = mw->_pwm_save_chooser->show();
+		if (result != 0) return;
+		const char *filename = mw->_pwm_save_chooser->filename();
+		if (!mw->_world_map.write_world(filename)) {
+			std::string msg = "Error saving world layout!";
+			mw->_error_dialog->message(msg);
+			mw->_error_dialog->show(mw);
+			return;
+		}
+	} else {
+		if (!mw->_world_map.write_world(mw->_world_map.world_file().c_str())) {
+			std::string msg = "Error saving world layout!";
+			mw->_error_dialog->message(msg);
+			mw->_error_dialog->show(mw);
+			return;
+		}
+	}
+
+	std::string msg = "Saved ";
+	msg += mw->_world_map.world_file();
+	mw->_success_dialog->message(msg);
+	mw->_success_dialog->show(mw);
+}
+
+void Main_Window::close_world_cb(Fl_Widget *, Main_Window *mw) {
+	if (mw->_mode != Mode::WORLD) return;
+
+	if (mw->_world_map.modified()) {
+		std::string msg = "The world layout has unsaved changes!\n\nClose anyway?";
+		mw->_unsaved_dialog->message(msg);
+		mw->_unsaved_dialog->show(mw);
+		if (mw->_unsaved_dialog->canceled()) { return; }
+	}
+
+	mw->_world_map.clear();
+	mw->_world_canvas->selected_map(NULL);
+	mw->leave_world_mode();
+}
+
+void Main_Window::add_map_to_world_cb(Fl_Widget *, Main_Window *mw) {
+	// If not in world mode, create an empty world first
+	if (mw->_mode != Mode::WORLD) {
+		// Ask for project directory
+		mw->_world_dir_chooser->title("Select Project Directory");
+		int result = mw->_world_dir_chooser->show();
+		if (result != 0) return;
+		const char *dir = mw->_world_dir_chooser->filename();
+		mw->_world_map.clear();
+		mw->_world_map.directory(dir);
+		mw->enter_world_mode();
+	}
+
+	// Choose a .blk file
+	mw->_world_blk_chooser->title("Add Map to World");
+	mw->_world_blk_chooser->filter("Block Files\t*.{blk,ablk}\n");
+	if (!mw->_world_map.directory().empty()) {
+		mw->_world_blk_chooser->directory(mw->_world_map.directory().c_str());
+	}
+	int result = mw->_world_blk_chooser->show();
+	if (result != 0) return;
+
+	const char *blk_path = mw->_world_blk_chooser->filename();
+
+	// Derive project directory from blk path if needed
+	char project_dir[FL_PATH_MAX] = {};
+	if (mw->_world_map.directory().empty()) {
+		if (Config::project_path_from_blk_path(blk_path, project_dir)) {
+			mw->_world_map.directory(project_dir);
+		}
+	}
+
+	// Use Map_Options_Dialog to detect tileset and get map size
+	const char *dir_cstr = mw->_world_map.directory().c_str();
+	Map_Attributes attrs;
+	if (!mw->_map_options_dialog->limit_blk_options(blk_path, dir_cstr, attrs)) {
+		std::string msg = "Cannot detect map options!\n\nMake sure the project directory is correct.";
+		mw->_error_dialog->message(msg);
+		mw->_error_dialog->show(mw);
+		return;
+	}
+	mw->_map_options_dialog->show(mw);
+	if (mw->_map_options_dialog->canceled()) { return; }
+
+	uint8_t w = mw->_map_options_dialog->map_width();
+	uint8_t h = mw->_map_options_dialog->map_height();
+	if (!w || !h) {
+		std::string msg = "Dimensions must be nonzero!";
+		mw->_error_dialog->message(msg);
+		mw->_error_dialog->show(mw);
+		return;
+	}
+	const char *tileset = mw->_map_options_dialog->tileset();
+	const char *roof = mw->_map_options_dialog->roof();
+
+	// Make blk path relative to project directory
+	std::string rel_blk = blk_path;
+	const std::string &dir = mw->_world_map.directory();
+	if (!dir.empty() && rel_blk.substr(0, dir.size()) == dir) {
+		rel_blk = rel_blk.substr(dir.size());
+	}
+
+	Sub_Map *sm = new Sub_Map();
+	// Find first non-overlapping position
+	int32_t px = 0, py = 0;
+	for (size_t i = 0; i < mw->_world_map.num_maps(); i++) {
+		const Sub_Map *existing = mw->_world_map.const_sub_map(i);
+		if (existing->right() > px) {
+			px = existing->right();
+		}
+	}
+	sm->position(px, py);
+
+	std::string err = sm->load(rel_blk.c_str(), dir.c_str(), tileset, roof, w, h, mw->palettes());
+	if (!err.empty()) {
+		delete sm;
+		mw->_error_dialog->message(err);
+		mw->_error_dialog->show(mw);
+		return;
+	}
+
+	World_Map::Result wr = mw->_world_map.add_sub_map(sm);
+	if (wr != World_Map::Result::WORLD_OK) {
+		delete sm;
+		std::string msg = "Cannot add map: overlaps with existing map!";
+		mw->_error_dialog->message(msg);
+		mw->_error_dialog->show(mw);
+		return;
+	}
+
+	mw->_world_canvas->ensure_visible();
+	mw->update_world_status();
+	mw->_world_canvas->redraw();
 }
 
 void Main_Window::undo_cb(Fl_Widget *, Main_Window *mw) {
